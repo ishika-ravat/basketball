@@ -1,0 +1,266 @@
+---
+title: "NBA Games Analysis"
+author: "Basketball Analytics Team"
+date: today
+format:
+  html:
+    theme: cosmo
+    toc: true
+    toc-depth: 3
+    code-fold: true
+    code-summary: "Show the code"
+    embed-resources: true
+execute:
+  warning: false
+  message: false
+---
+
+## Introduction
+
+This document reads and analyzes historical NBA games data from the `Games.csv` file using R and the `tidyverse` suite of packages.
+
+## Loading Data and Packages
+
+We start by loading the tidyverse library and reading in the `Games.csv` file.
+
+```{r}
+#| label: setup
+#| message: false
+#| warning: false
+
+library(tidyverse)
+library(knitr)
+library(lubridate)
+
+# Load the dataset
+games <- read_csv("Games.csv")
+```
+
+## Dataset Overview
+
+The dataset contains a rich history of NBA games. Let's see some basic information:
+
+- **Total number of games:** `r nrow(games)`
+- **Date range:** `r min(games$gameDate) %>% format("%Y-%m-%d")` to `r max(games$gameDate) %>% format("%Y-%m-%d")`
+
+### Column Specification
+
+Here are the columns available in the dataset:
+
+```{r}
+#| label: col-spec
+names(games)
+```
+
+## Basic Statistics
+
+Let's calculate some basic statistics on scoring and the home-court advantage.
+
+```{r}
+#| label: basic-stats
+
+stats <- games %>%
+  summarise(
+    avg_home = mean(homeScore, na.rm = TRUE),
+    avg_away = mean(awayScore, na.rm = TRUE),
+    home_win_pct = mean(winner == hometeamId, na.rm = TRUE) * 100
+  )
+
+kable(stats, col.names = c("Avg Home Score", "Avg Away Score", "Home Win %"), digits = 2)
+```
+
+As we can see, the average home score (`r round(stats$avg_home, 2)`) is slightly higher than the average away score (`r round(stats$avg_away, 2)`), and the home team wins `r round(stats$home_win_pct, 2)`% of the time, highlighting the classic "home-court advantage".
+
+## Scoring Trends Over Time
+
+Let's plot how scoring has evolved over the history of the league. We will group the games by year and plot the average total points per game.
+
+```{r}
+#| label: scoring-trends
+#| fig-width: 8
+#| fig-height: 5
+
+games %>%
+  mutate(year = year(gameDate)) %>%
+  group_by(year) %>%
+  summarise(
+    avg_total_points = mean(homeScore + awayScore, na.rm = TRUE),
+    avg_home_points = mean(homeScore, na.rm = TRUE),
+    avg_away_points = mean(awayScore, na.rm = TRUE)
+  ) %>%
+  ggplot(aes(x = year)) +
+  geom_line(aes(y = avg_total_points, color = "Total Points"), size = 1.2) +
+  geom_line(aes(y = avg_home_points, color = "Home Points"), linetype = "dashed", alpha = 0.7) +
+  geom_line(aes(y = avg_away_points, color = "Away Points"), linetype = "dashed", alpha = 0.7) +
+  scale_color_manual(values = c("Total Points" = "#2c3e50", "Home Points" = "#e74c3c", "Away Points" = "#3498db")) +
+  labs(
+    title = "Evolution of NBA Scoring (1946 - 2026)",
+    subtitle = "Average scores over the years",
+    x = "Year",
+    y = "Average Score",
+    color = "Metric"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(face = "bold", size = 14),
+    plot.subtitle = element_text(color = "gray30")
+  )
+```
+
+## NBA Scorigami (Unique Scores)
+
+Scorigami is the concept of a score combination that has occurred for the first time in a league's history. Here, we display a scatter plot of every unique Home vs. Away score combination that has occurred at least once across all games in the dataset. 
+
+To highlight the density, **points are colored by their occurrence frequency on a logarithmic scale**, with brighter colors (yellow/orange/pink) representing the most common scores and darker colors representing rare outliers. The dashed diagonal line indicates equal scores; points plotted below the diagonal represent home team wins, while points above represent away team wins.
+
+```{r}
+#| label: scorigami-plot
+#| fig-width: 7.5
+#| fig-height: 7
+
+# Get unique score combinations with their counts
+unique_scores <- games %>%
+  group_by(homeScore, awayScore) %>%
+  summarise(count = n(), .groups = "drop")
+
+# Calculate dataset year range dynamically
+min_year <- year(min(games$gameDate, na.rm = TRUE))
+max_year <- year(max(games$gameDate, na.rm = TRUE))
+
+# Identify the extreme boundary unique scores (count = 1)
+extreme_scores <- unique_scores %>%
+  filter(
+    (homeScore == 18 & awayScore == 19) |
+    (homeScore == 184 & awayScore == 186) |
+    (homeScore == 152 & awayScore == 79) |
+    (homeScore == 59 & awayScore == 127) |
+    (homeScore == 175 & awayScore == 176) |
+    (homeScore == 24 & awayScore == 25) |
+    (homeScore == 171 & awayScore == 166) |
+    (homeScore == 21 & awayScore == 47) |
+    (homeScore == 148 & awayScore == 80) |
+    (homeScore == 124 & awayScore == 59) |
+    (homeScore == 161 & awayScore == 168)
+  ) %>%
+  mutate(
+    label = case_when(
+      homeScore == 18 & awayScore == 19 ~ "Lowest Score\n(18-19)",
+      homeScore == 184 & awayScore == 186 ~ "Highest Score\n(184-186)",
+      TRUE ~ paste0(homeScore, "-", awayScore)
+    ),
+    nudge_x = c(6, -5, 5, 6, -6, -6, -6, -6, 6, -6, -8),
+    nudge_y = c(4, 2, -4, 0, 0, 0, 0, 0, 0, 0, -4),
+    hjust = c(0, 1, 0, 0, 1, 1, 1, 1, 0, 1, 1),
+    vjust = c(0, 0.5, 1, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 1)
+  )
+
+ggplot(unique_scores, aes(x = homeScore, y = awayScore)) +
+  geom_point(aes(color = count), alpha = 0.75, size = 1.2) +
+  geom_abline(slope = 1, intercept = 0, color = "black", linetype = "dashed", alpha = 0.3, size = 0.8) +
+  # Highlight the extreme points with a black circle
+  geom_point(data = extreme_scores, shape = 21, fill = NA, color = "black", size = 3, stroke = 1.2) +
+  # Add text labels for the physical scores of the extreme points
+  geom_text(
+    data = extreme_scores,
+    aes(label = label, hjust = hjust, vjust = vjust),
+    nudge_x = extreme_scores$nudge_x,
+    nudge_y = extreme_scores$nudge_y,
+    color = "black",
+    fontface = "bold",
+    size = 3
+  ) +
+  # Summary annotation card on the empty corner of the graph
+  annotate(
+    "label",
+    x = 30, y = 160,
+    label = paste0(
+      "Graph Statistics\n",
+      "• Unique Scores: ", scales::comma(nrow(unique_scores)), "\n",
+      "• Year Range: ", min_year, " - ", max_year, "\n",
+      "• Total Games: ", scales::comma(nrow(games))
+    ),
+    hjust = 0, fill = "white", color = "#2c3e50",
+    fontface = "italic", size = 3.5, label.padding = unit(0.5, "lines")
+  ) +
+  scale_color_viridis_c(
+    option = "plasma", 
+    trans = "log10", 
+    labels = scales::comma,
+    guide = guide_colorbar(barwidth = 15, barheight = 0.5, title.position = "top")
+  ) +
+  labs(
+    title = "NBA Scorigami: Unique Home vs. Away Scores",
+    subtitle = paste0("Plotting all ", scales::comma(nrow(unique_scores)), " unique score combinations from ", min_year, " to ", max_year),
+    x = "Home Team Score",
+    y = "Away Team Score",
+    color = "Frequency (log10 scale)"
+  ) +
+  coord_fixed() +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", size = 14),
+    plot.subtitle = element_text(color = "gray30"),
+    legend.position = "bottom"
+  )
+```
+
+### Extreme Unique Game Scores
+
+Below are the details for the eleven extreme unique scores labeled on the plot. These scores represent some of the most remarkable outliers in NBA history:
+
+```{r}
+#| label: extreme-scores-table
+
+games %>%
+  filter(
+    (homeScore == 18 & awayScore == 19) |
+    (homeScore == 184 & awayScore == 186) |
+    (homeScore == 152 & awayScore == 79) |
+    (homeScore == 59 & awayScore == 127) |
+    (homeScore == 175 & awayScore == 176) |
+    (homeScore == 24 & awayScore == 25) |
+    (homeScore == 171 & awayScore == 166) |
+    (homeScore == 21 & awayScore == 47) |
+    (homeScore == 148 & awayScore == 80) |
+    (homeScore == 124 & awayScore == 59) |
+    (homeScore == 161 & awayScore == 168)
+  ) %>%
+  select(gameDate, hometeamCity, hometeamName, homeScore, awayteamCity, awayteamName, awayScore) %>%
+  mutate(
+    gameDate = format(gameDate, "%Y-%m-%d"),
+    Score = paste0(homeScore, " - ", awayScore),
+    Type = case_when(
+      homeScore == 18 ~ "Lowest Scoring Game in History",
+      homeScore == 24 ~ "Second Lowest Scoring Game in History",
+      homeScore == 21 ~ "Third Lowest Scoring Game in History",
+      homeScore == 184 ~ "Highest Scoring Game in History",
+      homeScore == 175 ~ "Second Highest Scoring Game in History",
+      homeScore == 171 ~ "Third Highest Scoring Game in History",
+      homeScore == 161 ~ "Fourth Highest Scoring Game in History",
+      homeScore == 152 ~ "Most Lopsided Home Win",
+      homeScore == 148 ~ "Second Most Lopsided Home Win",
+      homeScore == 124 ~ "Third Most Lopsided Home Win",
+      homeScore == 59 ~ "Most Lopsided Away Win"
+    )
+  ) %>%
+  arrange(desc(homeScore + awayScore)) %>%
+  select(gameDate, Type, hometeamCity, hometeamName, awayteamCity, awayteamName, Score) %>%
+  kable(col.names = c("Date", "Category", "Home City", "Home Team", "Away City", "Away Team", "Score"))
+```
+
+
+## Highest Scoring Games
+
+Here are the top 10 highest-scoring games in NBA history present in this dataset:
+
+```{r}
+#| label: top-games
+
+games %>%
+  mutate(totalScore = homeScore + awayScore) %>%
+  select(gameDate, hometeamCity, hometeamName, homeScore, awayteamCity, awayteamName, awayScore, totalScore) %>%
+  arrange(desc(totalScore)) %>%
+  slice_head(n = 10) %>%
+  kable(col.names = c("Date", "Home City", "Home Team", "Home Score", "Away City", "Away Team", "Away Score", "Total Score"))
+```
